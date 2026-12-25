@@ -1,3 +1,2 @@
-// Paste your Supabase project URL and publishable (anon) key. Never the secret key.
-const SUPABASE_URL='';
-const SUPABASE_KEY='';
+const SUPABASE_URL='https://elgoewmezvdtamaoaoev.supabase.co';
+const SUPABASE_KEY='sb_publishable_xd1WuZ1wPUcLm1dhK5I2ug_0bb_nDWM';
