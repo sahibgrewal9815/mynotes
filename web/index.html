@@ -1,0 +1,72 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MyNote</title><link rel=manifest href=manifest.json><link rel=apple-touch-icon href=icon.png>
+<link href="https://fonts.googleapis.com/css2?family=Kalam&family=IBM+Plex+Mono&display=swap" rel=stylesheet>
+<style>
+body{margin:0 auto;max-width:900px;padding:calc(16px + env(safe-area-inset-top)) 16px 90px;background:#f4f4f4;color:#181818;font:14px 'IBM Plex Mono',monospace}
+h1{font:28px Kalam,cursive}button,input,select,textarea{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#181818}
+input,textarea,select{font-size:16px;box-sizing:border-box;width:100%;margin:4px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin-top:16px}
+.n{padding:14px;min-height:140px;box-shadow:0 10px 18px #0002;display:flex;flex-direction:column}
+.n p{font:20px Kalam,cursive;white-space:pre-wrap;overflow-wrap:anywhere;flex:1;margin:0 0 8px}.n div{display:flex;gap:6px;flex-wrap:wrap}.n button{padding:6px;background:#fff9}
+#new{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));box-shadow:0 6px 16px #0003}
+dialog{border:0;border-radius:12px;width:min(90vw,380px)}
+</style>
+<h1>MyNote</h1><input id=q placeholder="Search notes" aria-label="Search notes">
+<button id=login>Sign in to sync</button> <button id=bell>Allow reminders</button> <span id=status role=status></span>
+<div id=grid></div><button id=new>+ New note</button>
+<dialog id=dlg><form method=dialog>
+<textarea id=text rows=5 placeholder="Go to church" required></textarea>
+<label>Remind me<input id=due type=datetime-local></label>
+<select id=rep aria-label=Repeat><option value=0>Once<option value=1>Daily<option value=7>Weekly</select>
+<select id=color aria-label=Color><option value="#fdef6b">Yellow<option value="#ffc978">Orange<option value="#b2f78b">Green<option value="#cfe6ff">Blue</select>
+<button value=save>Save note</button> <button value=cancel formnovalidate>Cancel</button></form></dialog>
+<script src=config.js></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let notes=JSON.parse(localStorage.notes||'[]'),fired=JSON.parse(localStorage.fired||'{}'),editing,busy;
+const db=window.supabase&&SUPABASE_URL?supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+const store=()=>localStorage.notes=JSON.stringify(notes);
+function change(n,p){Object.assign(n,p,{updated:Date.now(),dirty:true});store();draw();sync()}
+function draw(){
+ $('grid').replaceChildren(...notes.filter(n=>!n.deleted&&n.text.toLowerCase().includes($('q').value.toLowerCase()))
+ .sort((a,b)=>(!!b.pin-!!a.pin)||b.updated-a.updated).map(n=>{
+  const c=document.createElement('article'),p=document.createElement('p'),s=document.createElement('small'),d=document.createElement('div');
+  c.className='n';c.style.background=n.color;p.textContent=n.text;
+  s.textContent=n.due?new Date(n.due).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+({1:' daily',7:' weekly'}[n.rep]||''):'';
+  for(const [label,fn] of [[n.pin?'Unpin':'Pin',()=>change(n,{pin:!n.pin})],['Edit',()=>open(n)],['Delete',()=>confirm('Delete this note?')&&change(n,{deleted:true})]]){
+   const b=document.createElement('button');b.textContent=label;b.onclick=fn;d.append(b)}
+  c.append(p,s,d);return c}))}
+function open(n){editing=n;$('text').value=n?.text||'';$('due').value=n?.due||'';$('rep').value=n?.rep||0;$('color').value=n?.color||'#fdef6b';$('dlg').returnValue='';$('dlg').showModal()}
+$('dlg').onclose=()=>{if($('dlg').returnValue!='save')return;
+ const n=editing||{id:crypto.randomUUID()};if(!editing)notes.push(n);
+ fired[n.id]=Date.now();localStorage.fired=JSON.stringify(fired);
+ change(n,{text:$('text').value,due:$('due').value,rep:+$('rep').value,color:$('color').value})};
+async function sync(){
+ if(!db||busy)return;busy=true;
+ try{
+  if(!($('login').hidden=!!(await db.auth.getSession()).data.session))return;
+  const {data,error}=await db.from('notes').select('data');if(error)throw error;
+  for(const {data:r} of data){const i=notes.findIndex(n=>n.id==r.id);if(i<0)notes.push(r);else if(r.updated>notes[i].updated)notes[i]=r}
+  for(const n of notes.filter(n=>n.dirty)){const at=n.updated,{dirty,...d}=n;
+   const res=await db.from('notes').upsert({id:n.id,data:d});if(res.error)throw res.error;if(n.updated==at)n.dirty=false}
+  store();draw();$('status').textContent='Synced'
+ }catch(e){$('status').textContent='Not synced: '+e.message}finally{busy=false}}
+$('login').onclick=async()=>{
+ if(!db)return alert('Sync is not set up yet. See README.');
+ const email=prompt('Email'),password=email&&prompt('Password');if(!password)return;
+ const {error}=await db.auth.signInWithPassword({email,password});
+ if(error)alert(error.message);else sync()};
+$('bell').onclick=()=>window.Notification?Notification.requestPermission():alert('Add to Home Screen first.');
+async function remind(){
+ for(const n of notes){if(n.deleted||!n.due)continue;
+  let t=new Date(n.due);const now=Date.now();
+  if(n.rep)while(true){const x=new Date(t);x.setDate(x.getDate()+n.rep);if(x>now)break;t=x}
+  if(t>now||now-t>432e5||(fired[n.id]||0)>=+t||window.Notification?.permission!='granted')continue;
+  fired[n.id]=now;localStorage.fired=JSON.stringify(fired);
+  const reg=await navigator.serviceWorker?.getRegistration();
+  reg?reg.showNotification('MyNote',{body:n.text}):new Notification('MyNote',{body:n.text})}}
+$('new').onclick=()=>open();$('q').oninput=draw;
+navigator.serviceWorker?.register('sw.js').catch(()=>{});
+draw();sync();remind();setInterval(remind,20000);setInterval(sync,30000);
+</script>
