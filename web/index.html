@@ -13,7 +13,7 @@ button,input,select,.pick{font:16px system-ui;padding:9px 12px;border:0;border-r
 .pin::after{content:"";position:absolute;right:16px;top:0;width:18px;height:44px;background:#c0392b;clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%)}
 @media(max-width:700px){#book{grid-template-columns:1fr}}
 dialog{width:min(100vw,720px);height:100%;max-height:100%;max-width:100%;border:0;padding:calc(12px + env(safe-area-inset-top)) 14px 24px;background:#fbf7ec}
-textarea{width:100%;min-height:55vh;border:0;outline:0;resize:vertical;font:19px/32px Kalam,cursive;color:#2b2420;background:repeating-linear-gradient(#0000 0 31px,#b9c7d6 31px 32px) local}
+#text:empty::before{content:'Dear diary...';opacity:.5}#text{white-space:pre-wrap;overflow-wrap:anywhere;min-height:55vh;outline:0;font:19px/32px Kalam,cursive;color:#2b2420;background:repeating-linear-gradient(#0000 0 31px,#b9c7d6 31px 32px) local}
 dialog header{justify-content:flex-start}figure{margin:12px 0;text-align:center}figure img{max-width:100%;border:8px solid #fff;box-shadow:0 4px 12px #0003}
 </style>
 <header><h1>MyNote</h1><input id=q placeholder="Search diary" aria-label="Search diary"><button id=login>Sign in to sync</button><button id=bell>Allow reminders</button><span id=status role=status></span></header>
@@ -22,7 +22,8 @@ dialog header{justify-content:flex-start}figure{margin:12px 0;text-align:center}
 <dialog id=dlg>
 <header><button id=done>Close page</button><label class=pick>Add photo<input id=file type=file accept="image/*" multiple hidden></label><button id=pin></button><button id=del>Delete</button></header>
 <header><label>Remind me <input id=due type=datetime-local></label><select id=rep aria-label=Repeat><option value=0>Once<option value=1>Daily<option value=7>Weekly</select></header>
-<textarea id=text placeholder="Dear diary..."></textarea><div id=pics></div></dialog>
+<header><button id=hl>Highlight</button><button id=ul><u>Underline</u></button></header>
+<div id=text contenteditable role=textbox aria-multiline=true aria-label="Diary text"></div><div id=pics></div></dialog>
 <script src=config.js></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
@@ -34,6 +35,20 @@ const table=m=>idb.transaction('k',m).objectStore('k');
 const store=()=>req(table('readwrite').put(notes,'notes')).catch(e=>$('status').textContent='Could not save: '+e.message);
 const per=()=>innerWidth>700?2:1,born=n=>n.created||n.updated;
 const list=()=>notes.filter(n=>!n.deleted&&(n.text||'').toLowerCase().includes($('q').value.toLowerCase())).sort((a,b)=>born(a)-born(b));
+// Keeps only text, line breaks, underline and highlight from saved or typed HTML
+function clean(from){
+ const out=document.createDocumentFragment();
+ for(const c of from.childNodes){
+  if(c.nodeType==3){out.append(c.textContent);continue}
+  if(c.nodeType!=1)continue;
+  if(c.tagName=='BR'){out.append(el('br'));continue}
+  let x=clean(c);const bg=c.style.backgroundColor;
+  if(c.tagName=='U'||c.style.textDecoration.includes('underline')){const u=el('u');u.append(x);x=u}
+  if(c.tagName=='MARK'||(bg&&bg!='transparent'&&bg!='rgba(0, 0, 0, 0)')){const m=el('span');m.style.backgroundColor='#ffe566';m.append(x);x=m}
+  if(c.tagName=='DIV'||c.tagName=='P'){const d=el('div');d.append(x);x=d}
+  out.append(x)}
+ return out}
+const rich=n=>{const d=el('div');n.html?d.append(clean(new DOMParser().parseFromString(n.html,'text/html').body)):d.textContent=n.text||'';return d};
 function draw(){
  const l=list(),p=per();at=Math.max(0,Math.min(at,l.length-1));at-=at%p;
  $('book').replaceChildren(...Array.from({length:p},(_,i)=>{
@@ -41,7 +56,7 @@ function draw(){
   d.onclick=()=>open(n);d.onkeydown=e=>e.key=='Enter'&&open(n);
   if(!n){d.textContent='Empty page. Tap to write.';return d}
   const t=el('div',{className:'thumbs'});t.append(...(n.imgs||[]).slice(0,4).map(src=>el('img',{src,alt:''})));
-  d.append(el('small',{textContent:new Date(born(n)).toDateString()+(n.due?' ⏰':'')+'  ·  page '+(at+i+1)}),t,el('div',{textContent:n.text||''}));return d}))}
+  d.append(el('small',{textContent:new Date(born(n)).toDateString()+(n.due?' ⏰':'')+'  ·  page '+(at+i+1)}),t,rich(n));return d}))}
 function save(patch){
  let n=notes.find(x=>x.id==cur.id);if(!n)notes.push(n=cur);
  Object.assign(n,patch,{updated:Date.now(),dirty:true});cur=n;store()}
@@ -51,8 +66,16 @@ function pics(){
   f.append(el('img',{src,alt:'Diary photo'}),el('br'),b);return f}))}
 function open(n){
  cur=n||{id:crypto.randomUUID(),created:Date.now(),text:''};
- $('text').value=cur.text||'';$('due').value=cur.due||'';$('rep').value=cur.rep||0;$('pin').textContent=cur.pin?'Unpin':'Pin';pics();$('dlg').showModal()}
-$('text').oninput=()=>save({text:$('text').value});
+ $('text').replaceChildren(...rich(cur).childNodes);$('due').value=cur.due||'';$('rep').value=cur.rep||0;$('pin').textContent=cur.pin?'Unpin':'Pin';pics();$('dlg').showModal()}
+const write=()=>{const d=el('div');d.append(clean($('text')));save({text:$('text').innerText.replace(/\n$/,''),html:d.innerHTML})};
+$('text').oninput=write;
+$('text').onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))};
+$('text').ondrop=e=>e.preventDefault();
+function mark(cmd,value){
+ $('text').focus();document.execCommand('styleWithCSS',false,cmd!='underline');document.execCommand(cmd,false,value);write()}
+$('hl').onpointerdown=$('ul').onpointerdown=e=>e.preventDefault();
+$('hl').onclick=()=>{const now=document.queryCommandValue('backColor');mark('hiliteColor',/255, 229, 102/.test(now)?'transparent':'#ffe566')};
+$('ul').onclick=()=>mark('underline');
 $('due').onchange=$('rep').onchange=()=>{fired[cur.id]=Date.now();localStorage.fired=JSON.stringify(fired);save({due:$('due').value,rep:+$('rep').value})};
 $('pin').onclick=()=>{save({pin:!cur.pin});$('pin').textContent=cur.pin?'Unpin':'Pin'};
 $('del').onclick=()=>{if(confirm('Delete this page?')){save({deleted:true,imgs:[]});$('dlg').close()}};
